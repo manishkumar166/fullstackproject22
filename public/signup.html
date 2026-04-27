@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign up • Dynamic Language Translator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="bg"></div>
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">DLT</div>
+        <div>
+          <div class="title">Dynamic Language Translator</div>
+          <div class="subtitle">Sign up</div>
+        </div>
+      </div>
+      <div class="actions">
+        <a class="btn ghost" href="/">Home</a>
+        <a class="btn" href="/login.html">Login</a>
+      </div>
+    </header>
+
+    <main class="container" style="grid-template-columns: 1fr; max-width: 720px">
+      <section class="panel">
+        <div class="panelHeader">
+          <h2>Create account</h2>
+        </div>
+        <form id="authForm" style="padding: 0 18px 18px">
+          <div class="grid" style="grid-template-columns: 1fr; padding: 0 0 14px">
+            <div class="field">
+              <label for="email">Email</label>
+              <input id="email" type="email" autocomplete="email" required />
+            </div>
+            <div class="field">
+              <label for="password">Password</label>
+              <input
+                id="password"
+                type="password"
+                autocomplete="new-password"
+                minlength="6"
+                required
+              />
+              <div class="hint" id="formHint">Password must be at least 6 characters.</div>
+              <div class="hint" id="formError" style="color: var(--bad)"></div>
+            </div>
+          </div>
+
+          <div class="footerRow" style="padding: 8px 0 0">
+            <button class="btn primary" type="submit">Sign up</button>
+            <div class="tip">
+              Already have an account?
+              <a href="/login.html" style="color: var(--accent2)">Login</a>
+            </div>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <script src="./auth.js" defer></script>
+    <script defer>
+      window.addEventListener("DOMContentLoaded", () => {
+        window.AuthUI.wireAuthForm({ formId: "authForm", mode: "signup" });
+      });
+    </script>
+  </body>
+</html>
+

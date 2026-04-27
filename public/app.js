@@ -2,6 +2,7 @@ const els = {
   statusPill: document.getElementById("statusPill"),
   statusDot: document.getElementById("statusDot"),
   statusText: document.getElementById("statusText"),
+  authActions: document.getElementById("authActions"),
 
   fromLang: document.getElementById("fromLang"),
   toLang: document.getElementById("toLang"),
@@ -68,6 +69,62 @@ async function fetchJSON(url, opts) {
     throw new Error(msg);
   }
   return data;
+}
+
+function readAuth() {
+  const token = localStorage.getItem("auth_token");
+  const rawUser = localStorage.getItem("auth_user");
+  const user = rawUser ? JSON.parse(rawUser) : null;
+  return { token, user };
+}
+
+function logout() {
+  localStorage.removeItem("auth_token");
+  localStorage.removeItem("auth_user");
+  window.location.reload();
+}
+
+async function updateAuthUI() {
+  if (!els.authActions) return;
+  const { token, user } = readAuth();
+  if (!token) return;
+
+  try {
+    const res = await fetchJSON("/api/auth/me", {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const email = res?.user?.email || user?.email || "Account";
+    els.authActions.innerHTML = `
+      <span class="tip" style="margin-right: 8px">Hi, <span class="mono">${email}</span></span>
+      <button class="btn ghost" id="logoutBtn" type="button">Logout</button>
+    `;
+    document.getElementById("logoutBtn")?.addEventListener("click", logout);
+  } catch {
+    logout();
+  }
+}
+
+async function requireLoginOrRedirect() {
+  const { token } = readAuth();
+  if (!token) {
+    const next = encodeURIComponent(location.pathname + location.search);
+    window.location.href = `/login.html?next=${next}`;
+    return false;
+  }
+
+  try {
+    await fetchJSON("/api/auth/me", {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    return true;
+  } catch {
+    // token invalid → clear and go to login
+    localStorage.removeItem("auth_token");
+    localStorage.removeItem("auth_user");
+    const next = encodeURIComponent(location.pathname + location.search);
+    window.location.href = `/login.html?next=${next}`;
+    return false;
+  }
 }
 
 function buildLanguageOptions(languagePairs) {
@@ -245,17 +302,44 @@ function setMicState(on, note) {
   else stopMeter();
 }
 
+function micDiagnosticsLine() {
+  const host = location.hostname;
+  const secure = !!window.isSecureContext || host === "localhost" || host === "127.0.0.1";
+  const gum = !!navigator.mediaDevices?.getUserMedia;
+  return `Diag: browser=${navigator.userAgent.includes("Edg/") ? "Edge" : navigator.userAgent.includes("Chrome/") ? "Chrome" : "Other"} • secure=${secure} • getUserMedia=${gum} • SpeechRecognition=${!!SpeechRecognition}`;
+}
+
 function initMic() {
   if (!SpeechRecognition) {
     els.micBtn.disabled = true;
     els.micNote.textContent =
-      "Speech-to-text not supported in this browser (try Chrome/Edge).";
+      "Speech-to-text not supported in this browser (try Chrome/Edge). " +
+      micDiagnosticsLine();
+    return;
+  }
+
+  // Web Speech often requires a secure context (HTTPS) except on localhost.
+  if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+    els.micBtn.disabled = true;
+    els.micNote.textContent =
+      "Mic requires HTTPS (secure context). Run the site on http://localhost:3000. " +
+      micDiagnosticsLine();
     return;
   }
 
   rec = new SpeechRecognition();
   rec.interimResults = true;
-  rec.continuous = true;
+  // Some browsers are flaky with continuous mode; keep it simple.
+  rec.continuous = false;
+  rec.maxAlternatives = 1;
+
+  rec.onstart = () => {
+    setMicState(true, "Listening… speak clearly.");
+  };
+
+  rec.onaudiostart = () => {
+    // Leave note as-is; just confirms mic stream started.
+  };
 
   rec.onresult = (event) => {
     let transcript = "";
@@ -266,7 +350,23 @@ function initMic() {
   };
 
   rec.onerror = (e) => {
-    setMicState(false, `Mic error: ${e.error || "unknown"}`);
+    const code = e?.error || "unknown";
+    const hint =
+      code === "not-allowed"
+        ? "Permission denied. Allow microphone access in the browser."
+        : code === "audio-capture"
+          ? "No microphone found (or it’s busy in another app). Close Zoom/Meet/Recorder and retry."
+        : code === "service-not-allowed"
+          ? "Speech service blocked by the browser."
+          : code === "network"
+            ? "Network error (speech service)."
+            : code === "no-speech"
+              ? "No speech detected. Try speaking closer to the mic."
+              : null;
+    setMicState(
+      false,
+      `Mic error: ${code}${hint ? ` — ${hint}` : ""} • ${micDiagnosticsLine()}`
+    );
   };
 
   rec.onend = () => {
@@ -278,13 +378,27 @@ function initMic() {
   els.micBtn.addEventListener("click", () => {
     if (!rec) return;
     if (!micOn) {
-      try {
-        rec.lang = (els.fromLang.value || "en").toLowerCase();
-        rec.start();
-        setMicState(true, "Listening… speak clearly.");
-      } catch (e) {
-        setMicState(false, "Unable to start mic.");
-      }
+      (async () => {
+        try {
+          // Trigger permission prompt explicitly (more reliable across browsers).
+          if (navigator.mediaDevices?.getUserMedia) {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            stream.getTracks().forEach((t) => t.stop());
+          }
+
+          // SpeechRecognition expects BCP-47 (e.g. en-US). Use a safe default.
+          const lang = (els.fromLang.value || "en").toLowerCase();
+          rec.lang = lang === "en" ? "en-US" : lang;
+          rec.start();
+        } catch (e) {
+          const name = e?.name || "Error";
+          const msg = e?.message || String(e);
+          setMicState(
+            false,
+            `Unable to start mic: ${name}${msg ? ` — ${msg}` : ""} • ${micDiagnosticsLine()}`
+          );
+        }
+      })();
     } else {
       rec.stop();
       setMicState(false, "Mic stopped.");
@@ -292,6 +406,11 @@ function initMic() {
   });
 }
 
-boot();
-initMic();
+(async () => {
+  const ok = await requireLoginOrRedirect();
+  if (!ok) return;
+  await updateAuthUI();
+  await boot();
+  initMic();
+})();
 
